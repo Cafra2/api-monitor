@@ -2,6 +2,7 @@ import psycopg
 import os
 import models
 from dotenv import load_dotenv
+from psycopg.rows import class_row
 
 load_dotenv()
 db_url = os.environ["DATABASE_URL"]
@@ -25,6 +26,26 @@ def save_check_result(conn: psycopg.Connection, endpoint_id: int,
         result.checked_at, result.is_up, result.error)
         )
         conn.commit()
+
+def get_all_endpoints(conn: psycopg.Connection) -> list[models.Endpoint]:
+    with conn.cursor(row_factory=class_row(models.Endpoint)) as cur:
+        cur.execute("""SELECT id, url, name, is_active, created_at, check_interval 
+                       FROM endpoints ORDER BY id ASC""")
+        all_endpoints = cur.fetchall()
+        return all_endpoints
+
+def create_endpoint(conn: psycopg.Connection, url: str, name: str | None,
+                  is_active: bool, check_interval: int) -> models.Endpoint | None:
+    with conn.cursor(row_factory=class_row(models.Endpoint)) as cur:
+        cur.execute("""INSERT INTO endpoints (url, name, is_active, check_interval) 
+                       VALUES (%s, %s, %s, %s) ON CONFLICT (url) DO NOTHING
+                       RETURNING id, url, name, is_active, created_at, check_interval""",
+                       (url, name, is_active, check_interval))
+        endpoint = cur.fetchone()
+        if endpoint is None:
+            return None
+        conn.commit()
+        return endpoint
 
 def init_db(conn: psycopg.Connection) -> None:
     with conn.cursor() as cur:
