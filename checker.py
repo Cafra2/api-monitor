@@ -1,74 +1,71 @@
 import httpx
 import time
 from datetime import datetime, timezone
-import os
-import psycopg
 from dotenv import load_dotenv
-
-load_dotenv()
-db_url = os.environ["DATABASE_URL"]
-
-with psycopg.connect(db_url) as conn:
-    with conn.cursor() as cur:
-        cur.execute("SELECT id, url FROM endpoints WHERE is_active = TRUE")
-        urls = cur.fetchall()
-
-        def _build_error_dict(url:str, host:str, error_msg:str):
-            return {"url": url, 
-                "host": host, 
-                "status_code": None, 
-                "latency": None,
-                "checked_at": datetime.now(timezone.utc),
-                "is_up": False,
-                "error": error_msg
-            }
+import db
+import models
 
 
-        def check_url(url: str):
-            try:
-                response = httpx.get(url, follow_redirects=True, timeout=5.0)
-                response_dict = {"url": str(response.url), 
-                                "host": response.url.host, 
-                                "status_code": response.status_code, 
-                                "latency": response.elapsed.total_seconds(),
-                                "checked_at": datetime.now(timezone.utc),
-                                "is_up": 200 <= response.status_code < 300,
-                                "error": None
-                }
-                return response_dict
+def _build_error_result(url:str, host:str, error_msg:str) -> models.CheckResult:
+    result = models.CheckResult(url=url,
+                                host=host,
+                                checked_at=datetime.now(timezone.utc),
+                                is_up=False,
+                                error=error_msg)
+    return result
 
-            except httpx.TimeoutException as exc:
-                return _build_error_dict(url,
-                                        exc.request.url.host,
-                                        f"Timeout al conectar con {exc.request.url.host}")
+def check_url(url: str) -> models.CheckResult:
+    try:
+        result = httpx.get(url, follow_redirects=True, timeout=5.0)
+        result_dataclass = models.CheckResult(url=str(result.url),
+                                              host=result.url.host,
+                                              checked_at=datetime.now(timezone.utc),
+                                              is_up=200 <= result.status_code < 300,
+                                              status_code=result.status_code,
+                                              latency_ms=int(result.elapsed.total_seconds()*1000),
+                                              error=None
+                                            )
+        return result_dataclass
 
-            except httpx.ConnectError as exc:
-                # Fallo de DNS, conexión rechazada o sin internet
-                return _build_error_dict(url,
-                                        exc.request.url.host, 
-                                        f"Error de conexión con {exc.request.url.host}: {exc}")
+    except httpx.TimeoutException as exc:
+        return _build_error_result(url,
+                                exc.request.url.host,
+                                f"Timeout al conectar con {exc.request.url.host}")
 
-            except httpx.RequestError as exc:
-                # Cualquier otro error de red en httpx
-                return _build_error_dict(url,
-                                        exc.request.url.host,
-                                        f"Error inesperado de red en {exc.request.url.host}: {exc}")
+    except httpx.ConnectError as exc:
+        # Fallo de DNS, conexión rechazada o sin internet
+        return _build_error_result(url,
+                                exc.request.url.host, 
+                                f"Error de conexión con {exc.request.url.host}: {exc}")
 
-        try:
-            while True:
+    except httpx.RequestError as exc:
+        # Cualquier otro error de red en httpx
+        return _build_error_result(url,
+                                exc.request.url.host,
+                                f"Error inesperado de red en {exc.request.url.host}: {exc}")
+
+def print_results(result: models.CheckResult) -> None:
+    print(result.host)
+    print(result.status_code)
+    if not (result.is_up):
+        print('The host is not up.')
+    if(result.error):
+        print(result.error)
+    print(f"Checked at: {result.checked_at}")
+    if result.latency_ms is not None:
+        print(f"Elapsed: {result.latency_ms}ms")
+    print('------------------------------------------------------------------------')
+
+
+if __name__ == "__main__":
+    try:
+        while True:
+            with db.get_connection() as conn:
+                urls = db.get_active_endpoints(conn)
                 for endpoint_id, url in urls:
-                    response = check_url(url)
-                    print(response.get("host"))
-                    print(response.get("status_code"))
-                    if not (response.get("is_up")):
-                        print('The host is not up.')
-                    if(response.get("error")):
-                        print(response.get("error"))
-                    print(f"Checked at: {response.get("checked_at")}")
-                    if response.get("latency"):
-                        latency = int(response.get("latency")*1000)
-                        print(f"Elapsed: {latency}ms")
-                    print('------------------------------------------------------------------------')
-                time.sleep(10)
-        except KeyboardInterrupt:
-            print("\nStopped by user.")
+                    result = check_url(url)
+                    print_results(result)
+                    db.save_check_result(conn, endpoint_id, result)
+            time.sleep(10)
+    except KeyboardInterrupt:
+        print("\nStopped by user.")

@@ -1,11 +1,32 @@
 import psycopg
 import os
+import models
 from dotenv import load_dotenv
 
 load_dotenv()
-
 db_url = os.environ["DATABASE_URL"]
-with psycopg.connect(db_url) as conn:
+
+def get_connection():
+    return psycopg.connect(db_url)
+
+def get_active_endpoints(conn: psycopg.Connection) -> list[tuple[int, str]]:
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, url FROM endpoints WHERE is_active = TRUE")
+        urls = cur.fetchall()
+        return urls
+
+def save_check_result(conn: psycopg.Connection, endpoint_id: int,
+                      result: models.CheckResult) -> None:
+    with conn.cursor() as cur:
+        cur.execute("""INSERT INTO check_results 
+        (endpoint_id, status_code, latency_ms, checked_at, is_up, error_message) 
+        VALUES (%s, %s, %s, %s, %s, %s)""", 
+        (endpoint_id, result.status_code, result.latency_ms,
+        result.checked_at, result.is_up, result.error)
+        )
+        conn.commit()
+
+def init_db(conn: psycopg.Connection) -> None:
     with conn.cursor() as cur:
         cur.execute("""
             CREATE TABLE IF NOT EXISTS endpoints (
@@ -35,6 +56,10 @@ with psycopg.connect(db_url) as conn:
             ON check_results (endpoint_id, checked_at DESC);
         """)
 
+        conn.commit()
+        
+def seed_db(conn: psycopg.Connection) -> None:
+    with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO endpoints (url, name) VALUES (%s, %s) ON CONFLICT (url) DO NOTHING",
             ("https://www.facebook.com", "Facebook")
@@ -46,7 +71,7 @@ with psycopg.connect(db_url) as conn:
         )
 
         cur.execute(
-            "INSERT INTO endpoints (url, name, is_active) VALUES (%s, %s, %b) ON CONFLICT (url) DO NOTHING",
+            "INSERT INTO endpoints (url, name, is_active) VALUES (%s, %s, %s) ON CONFLICT (url) DO NOTHING",
             ("https://www.ignore-me.com", "Ignorar", False)
         )
 
@@ -57,4 +82,3 @@ with psycopg.connect(db_url) as conn:
             print(record)
 
         conn.commit()
-        
