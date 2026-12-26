@@ -15,3 +15,8 @@ class EndpointResponse(BaseModel):
     is_active: bool
     created_at: datetime
     check_interval: int
+
+class EndpointUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=50)
+    is_active: bool | None = Field(default=None)
+    check_interval: int | None = Field(default=None, gt=0)

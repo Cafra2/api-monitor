@@ -47,6 +47,17 @@ def create_endpoint(conn: psycopg.Connection, url: str, name: str | None,
         conn.commit()
         return endpoint
 
+def delete_endpoint(conn: psycopg.Connection, endpoint_id: int) -> int:
+    with conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM endpoints WHERE id = %s",
+            (endpoint_id,)
+        )
+        
+        conn.commit()
+        return cur.rowcount
+
+
 def init_db(conn: psycopg.Connection) -> None:
     with conn.cursor() as cur:
         cur.execute("""
