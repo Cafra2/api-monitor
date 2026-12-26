@@ -3,6 +3,7 @@ import os
 import models
 from dotenv import load_dotenv
 from psycopg.rows import class_row
+from psycopg import sql
 
 load_dotenv()
 db_url = os.environ["DATABASE_URL"]
@@ -57,6 +58,31 @@ def delete_endpoint(conn: psycopg.Connection, endpoint_id: int) -> int:
         conn.commit()
         return cur.rowcount
 
+def update_endpoint(conn: psycopg.Connection,
+    endpoint_id: int,
+    updates: dict[str, object],
+) -> models.Endpoint | None:
+    # Arma la lista: ["name" = %s, "is_active" = %s]
+    assignments = [
+        sql.SQL("{} = {}").format(sql.Identifier(col), sql.Placeholder())
+        for col in updates.keys()
+    ]
+
+    query = sql.SQL("""
+        UPDATE endpoints
+        SET {fields}
+        WHERE id = %s
+        RETURNING id, url, name, is_active, created_at, check_interval
+    """).format(fields=sql.SQL(", ").join(assignments))
+
+    # Los valores en el mismo orden + el endpoint_id al final para el WHERE
+    values = [*updates.values(), endpoint_id]
+
+    with conn.cursor(row_factory=class_row(models.Endpoint)) as cur:
+        cur.execute(query, values)
+        endpoint = cur.fetchone()
+        conn.commit()
+        return endpoint
 
 def init_db(conn: psycopg.Connection) -> None:
     with conn.cursor() as cur:
