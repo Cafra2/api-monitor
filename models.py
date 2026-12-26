@@ -19,3 +19,20 @@ class Endpoint:
     created_at: datetime
     check_interval: int
     name: str | None = None
+
+@dataclass(frozen=True)
+class CheckResultRecord:
+    check_id: int
+    endpoint_id: int
+    checked_at: datetime
+    is_up: bool
+    status_code: int | None = None
+    latency_ms: int | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True)
+class EndpointStats:
+    total_checks: int
+    uptime_percentage: float | None
+    avg_latency_ms: float | None

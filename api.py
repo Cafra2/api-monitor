@@ -1,4 +1,4 @@
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 import db
 import schemas
 
@@ -45,3 +45,20 @@ def app_update_endpoint(endpoint_id: int, payload: schemas.EndpointUpdate) -> sc
             raise HTTPException(status_code=404, detail="Endpoint not found")
         return updated_endpoint
 
+@app.get("/endpoints/{endpoint_id}/results")
+def app_get_endpoint_results(endpoint_id: int,
+                             limit: int = Query(default=50, ge=1, le=500),
+                            ) -> schemas.EndpointResultsResponse:
+    with db.get_connection() as conn:
+        if not db.endpoint_exists(conn, endpoint_id):
+            raise HTTPException(status_code=404, detail="Endpoint not found")
+        results_list = db.get_last_results(conn, endpoint_id, limit)
+        stats = db.get_endpoint_stats(conn, endpoint_id)
+
+        return schemas.EndpointResultsResponse(
+            endpoint_id=endpoint_id,
+            total_checks=stats.total_checks,
+            uptime_percentage=stats.uptime_percentage,
+            avg_latency_ms=stats.avg_latency_ms,
+            results=results_list,
+        )

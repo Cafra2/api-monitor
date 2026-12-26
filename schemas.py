@@ -20,3 +20,21 @@ class EndpointUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=50)
     is_active: bool | None = Field(default=None)
     check_interval: int | None = Field(default=None, gt=0)
+
+class CheckResultResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    check_id: int
+    checked_at: datetime
+    is_up: bool
+    status_code: int | None
+    latency_ms: int | None
+    error_message: str | None
+
+
+class EndpointResultsResponse(BaseModel):
+    endpoint_id: int
+    total_checks: int
+    uptime_percentage: float | None
+    avg_latency_ms: float | None
+    results: list[CheckResultResponse]

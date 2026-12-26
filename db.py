@@ -8,6 +8,63 @@ from psycopg import sql
 load_dotenv()
 db_url = os.environ["DATABASE_URL"]
 
+def init_db(conn: psycopg.Connection) -> None:
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS endpoints (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                url VARCHAR(2048) NOT NULL UNIQUE,
+                name VARCHAR(50),
+                is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                check_interval INT NOT NULL DEFAULT 10 CHECK (check_interval > 0)
+            );
+        """)
+
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS check_results (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                endpoint_id BIGINT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE,
+                status_code INT,
+                latency_ms INT,
+                checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                is_up BOOLEAN NOT NULL,
+                error_message TEXT
+            );
+        """)
+
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS check_results_endpoint_id_checked_at_idx
+            ON check_results (endpoint_id, checked_at DESC);
+        """)
+
+        conn.commit()
+        
+def seed_db(conn: psycopg.Connection) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO endpoints (url, name) VALUES (%s, %s) ON CONFLICT (url) DO NOTHING",
+            ("https://www.facebook.com", "Facebook")
+        )
+
+        cur.execute(
+            "INSERT INTO endpoints (url, name) VALUES (%s, %s) ON CONFLICT (url) DO NOTHING",
+            ("https://google.com", "Google")
+        )
+
+        cur.execute(
+            "INSERT INTO endpoints (url, name, is_active) VALUES (%s, %s, %s) ON CONFLICT (url) DO NOTHING",
+            ("https://www.ignore-me.com", "Ignorar", False)
+        )
+
+        cur.execute("SELECT * FROM endpoints")
+        rows = cur.fetchall()
+
+        for record in rows:
+            print(record)
+
+        conn.commit()
+
 def get_connection():
     return psycopg.connect(db_url)
 
@@ -84,59 +141,43 @@ def update_endpoint(conn: psycopg.Connection,
         conn.commit()
         return endpoint
 
-def init_db(conn: psycopg.Connection) -> None:
+def endpoint_exists(conn: psycopg.Connection, endpoint_id: int) -> bool:
     with conn.cursor() as cur:
+        cur.execute("SELECT 1 FROM endpoints WHERE id = %s", (endpoint_id,))
+        return cur.fetchone() is not None
+
+def get_last_results(conn: psycopg.Connection, endpoint_id: int, limit:int
+                    ) -> list[models.CheckResultRecord]:
+    with conn.cursor(row_factory=class_row(models.CheckResultRecord)) as cur:
         cur.execute("""
-            CREATE TABLE IF NOT EXISTS endpoints (
-                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                url VARCHAR(2048) NOT NULL UNIQUE,
-                name VARCHAR(50),
-                is_active BOOLEAN NOT NULL DEFAULT TRUE,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                check_interval INT NOT NULL DEFAULT 10 CHECK (check_interval > 0)
-            );
-        """)
+                    SELECT id AS check_id, endpoint_id, checked_at, is_up,
+                           status_code, latency_ms, error_message
+                    FROM check_results
+                    WHERE endpoint_id = %s
+                    ORDER BY checked_at DESC
+                    LIMIT %s
+                    """,
+                    (endpoint_id, limit)
+                   )
+        results_list = cur.fetchall()
 
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS check_results (
-                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                endpoint_id BIGINT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE,
-                status_code INT,
-                latency_ms INT,
-                checked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                is_up BOOLEAN NOT NULL,
-                error_message TEXT
-            );
-        """)
+        return results_list
 
-        cur.execute("""
-            CREATE INDEX IF NOT EXISTS check_results_endpoint_id_checked_at_idx
-            ON check_results (endpoint_id, checked_at DESC);
-        """)
-
-        conn.commit()
-        
-def seed_db(conn: psycopg.Connection) -> None:
-    with conn.cursor() as cur:
+def get_endpoint_stats(conn: psycopg.Connection, endpoint_id: int) -> models.EndpointStats:
+    with conn.cursor(row_factory=class_row(models.EndpointStats)) as cur:
         cur.execute(
-            "INSERT INTO endpoints (url, name) VALUES (%s, %s) ON CONFLICT (url) DO NOTHING",
-            ("https://www.facebook.com", "Facebook")
+            """
+            SELECT
+                COUNT(*) AS total_checks,
+                ROUND(
+                    (COUNT(*) FILTER (WHERE is_up) * 100.0) / NULLIF(COUNT(*), 0),
+                    2
+                )::float AS uptime_percentage,
+                ROUND(AVG(latency_ms), 2)::float AS avg_latency_ms
+            FROM check_results
+            WHERE endpoint_id = %s
+            """,
+            (endpoint_id,),
         )
-
-        cur.execute(
-            "INSERT INTO endpoints (url, name) VALUES (%s, %s) ON CONFLICT (url) DO NOTHING",
-            ("https://google.com", "Google")
-        )
-
-        cur.execute(
-            "INSERT INTO endpoints (url, name, is_active) VALUES (%s, %s, %s) ON CONFLICT (url) DO NOTHING",
-            ("https://www.ignore-me.com", "Ignorar", False)
-        )
-
-        cur.execute("SELECT * FROM endpoints")
-        rows = cur.fetchall()
-
-        for record in rows:
-            print(record)
-
-        conn.commit()
+        stats = cur.fetchone()
+        return stats
