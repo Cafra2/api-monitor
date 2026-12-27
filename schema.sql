@@ -19,5 +19,3 @@ CREATE TABLE IF NOT EXISTS check_results (
 
 CREATE INDEX IF NOT EXISTS check_results_endpoint_id_checked_at_idx
 ON check_results (endpoint_id, checked_at DESC);
-
-

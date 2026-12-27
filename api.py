@@ -1,5 +1,7 @@
 from fastapi import FastAPI, HTTPException, Query
+
 import db
+import models
 import schemas
 
 app = FastAPI()
@@ -9,46 +11,64 @@ app = FastAPI()
 async def root():
     return {"message": "Hello World"}
 
-@app.get("/endpoints")
-def app_get_all_endpoints() -> list[schemas.EndpointResponse]:
+
+@app.get("/init_db")
+def app_init_db() -> bool:
+    with db.get_connection() as conn:
+        return db.init_db(conn)
+
+
+@app.get("/endpoints", response_model=list[schemas.EndpointResponse])
+def app_get_all_endpoints() -> list[models.Endpoint]:
     with db.get_connection() as conn:
         endpoints = db.get_all_endpoints(conn)
         return endpoints
-        
-        
-@app.post("/endpoints", status_code=201)
-def app_post_endpoint(endpoint: schemas.EndpointCreate) -> schemas.EndpointResponse:
+
+
+@app.post("/endpoints", status_code=201, response_model=schemas.EndpointResponse)
+def app_post_endpoint(endpoint: schemas.EndpointCreate) -> models.Endpoint:
     with db.get_connection() as conn:
-        created = db.create_endpoint(conn=conn, url=str(endpoint.url), name=endpoint.name,
-                                     is_active=endpoint.is_active,
-                                     check_interval=endpoint.check_interval)
+        created = db.create_endpoint(
+            conn=conn,
+            url=str(endpoint.url),
+            name=endpoint.name,
+            is_active=endpoint.is_active,
+            check_interval=endpoint.check_interval,
+        )
         if created is None:
             raise HTTPException(status_code=409, detail="Endpoint URL already exists")
         return created
+
 
 @app.delete("/endpoints/{endpoint_id}", status_code=204)
 def app_delete_endpoint(endpoint_id: int) -> None:
     with db.get_connection() as conn:
         rows_deleted = db.delete_endpoint(conn, endpoint_id)
         if rows_deleted == 0:
-            raise HTTPException(status_code=404, detail='Endpoint not found.')
+            raise HTTPException(status_code=404, detail="Endpoint not found.")
 
-@app.patch("/endpoints/{endpoint_id}")
-def app_update_endpoint(endpoint_id: int, payload: schemas.EndpointUpdate) -> schemas.EndpointResponse:
+
+@app.patch("/endpoints/{endpoint_id}", response_model=schemas.EndpointResponse)
+def app_update_endpoint(
+    endpoint_id: int, payload: schemas.EndpointUpdate
+) -> models.Endpoint:
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
-        raise HTTPException(status_code=400, detail='Bad Request')
+        raise HTTPException(status_code=400, detail="Bad Request")
     with db.get_connection() as conn:
-        updated_endpoint = db.update_endpoint(conn=conn, endpoint_id=endpoint_id,
-                                              updates=updates)
+        updated_endpoint = db.update_endpoint(
+            conn=conn, endpoint_id=endpoint_id, updates=updates
+        )
         if updated_endpoint is None:
             raise HTTPException(status_code=404, detail="Endpoint not found")
         return updated_endpoint
 
+
 @app.get("/endpoints/{endpoint_id}/results")
-def app_get_endpoint_results(endpoint_id: int,
-                             limit: int = Query(default=50, ge=1, le=500),
-                            ) -> schemas.EndpointResultsResponse:
+def app_get_endpoint_results(
+    endpoint_id: int,
+    limit: int = Query(default=50, ge=1, le=500),
+) -> schemas.EndpointResultsResponse:
     with db.get_connection() as conn:
         if not db.endpoint_exists(conn, endpoint_id):
             raise HTTPException(status_code=404, detail="Endpoint not found")
@@ -60,5 +80,7 @@ def app_get_endpoint_results(endpoint_id: int,
             total_checks=stats.total_checks,
             uptime_percentage=stats.uptime_percentage,
             avg_latency_ms=stats.avg_latency_ms,
-            results=results_list,
+            results=[
+                schemas.CheckResultResponse.model_validate(r) for r in results_list
+            ],
         )

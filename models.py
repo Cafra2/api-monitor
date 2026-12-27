@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
+
 @dataclass(frozen=True)
 class CheckResult:
     url: str
@@ -11,6 +12,7 @@ class CheckResult:
     latency_ms: int | None = None
     error: str | None = None
 
+
 @dataclass(frozen=True)
 class Endpoint:
     id: int
@@ -19,6 +21,7 @@ class Endpoint:
     created_at: datetime
     check_interval: int
     name: str | None = None
+
 
 @dataclass(frozen=True)
 class CheckResultRecord:
@@ -36,3 +39,13 @@ class EndpointStats:
     total_checks: int
     uptime_percentage: float | None
     avg_latency_ms: float | None
+
+
+@dataclass(frozen=True)
+class ActiveEndpoint:
+    id: int
+    url: str
+    name: str | None
+    check_interval: int
+    is_down: bool
+    consecutive_failures: int

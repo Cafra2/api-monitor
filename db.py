@@ -1,14 +1,17 @@
-import psycopg
 import os
-import models
+
+import psycopg
 from dotenv import load_dotenv
-from psycopg.rows import class_row
 from psycopg import sql
+from psycopg.rows import class_row
+
+import models
 
 load_dotenv()
 db_url = os.environ["DATABASE_URL"]
 
-def init_db(conn: psycopg.Connection) -> None:
+
+def init_db(conn: psycopg.Connection) -> bool:
     with conn.cursor() as cur:
         cur.execute("""
             CREATE TABLE IF NOT EXISTS endpoints (
@@ -17,8 +20,16 @@ def init_db(conn: psycopg.Connection) -> None:
                 name VARCHAR(50),
                 is_active BOOLEAN NOT NULL DEFAULT TRUE,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                check_interval INT NOT NULL DEFAULT 10 CHECK (check_interval > 0)
+                check_interval INT NOT NULL DEFAULT 10 CHECK (check_interval > 0),
+                is_down BOOLEAN NOT NULL DEFAULT FALSE,
+                consecutive_failures INT NOT NULL DEFAULT 0
             );
+        """)
+
+        cur.execute("""
+            ALTER TABLE endpoints
+                ADD COLUMN IF NOT EXISTS is_down BOOLEAN NOT NULL DEFAULT FALSE,
+                ADD COLUMN IF NOT EXISTS consecutive_failures INT NOT NULL DEFAULT 0;
         """)
 
         cur.execute("""
@@ -34,27 +45,44 @@ def init_db(conn: psycopg.Connection) -> None:
         """)
 
         cur.execute("""
+            CREATE TABLE IF NOT EXISTS alerts (
+                id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                endpoint_id BIGINT NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE,
+                alert_type VARCHAR(20) NOT NULL CHECK (alert_type IN ('DOWN', 'RECOVERY')),
+                message TEXT NOT NULL,
+                triggered_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+        """)
+
+        cur.execute("""
+            CREATE INDEX IF NOT EXISTS alerts_endpoint_id_triggered_at_idx
+            ON alerts (endpoint_id, triggered_at DESC);
+        """)
+
+        cur.execute("""
             CREATE INDEX IF NOT EXISTS check_results_endpoint_id_checked_at_idx
             ON check_results (endpoint_id, checked_at DESC);
         """)
 
         conn.commit()
-        
+        return True
+
+
 def seed_db(conn: psycopg.Connection) -> None:
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO endpoints (url, name) VALUES (%s, %s) ON CONFLICT (url) DO NOTHING",
-            ("https://www.facebook.com", "Facebook")
+            ("https://www.facebook.com", "Facebook"),
         )
 
         cur.execute(
             "INSERT INTO endpoints (url, name) VALUES (%s, %s) ON CONFLICT (url) DO NOTHING",
-            ("https://google.com", "Google")
+            ("https://google.com", "Google"),
         )
 
         cur.execute(
             "INSERT INTO endpoints (url, name, is_active) VALUES (%s, %s, %s) ON CONFLICT (url) DO NOTHING",
-            ("https://www.ignore-me.com", "Ignorar", False)
+            ("https://www.ignore-me.com", "Ignorar", False),
         )
 
         cur.execute("SELECT * FROM endpoints")
@@ -65,8 +93,10 @@ def seed_db(conn: psycopg.Connection) -> None:
 
         conn.commit()
 
-def get_connection():
+
+def get_connection() -> psycopg.Connection:
     return psycopg.connect(db_url)
+
 
 def get_active_endpoints(conn: psycopg.Connection) -> list[tuple[int, str]]:
     with conn.cursor() as cur:
@@ -74,55 +104,73 @@ def get_active_endpoints(conn: psycopg.Connection) -> list[tuple[int, str]]:
         urls = cur.fetchall()
         return urls
 
-def save_check_result(conn: psycopg.Connection, endpoint_id: int,
-                      result: models.CheckResult) -> None:
+
+def save_check_result(
+    conn: psycopg.Connection, endpoint_id: int, result: models.CheckResult
+) -> None:
     with conn.cursor() as cur:
-        cur.execute("""INSERT INTO check_results 
-        (endpoint_id, status_code, latency_ms, checked_at, is_up, error_message) 
-        VALUES (%s, %s, %s, %s, %s, %s)""", 
-        (endpoint_id, result.status_code, result.latency_ms,
-        result.checked_at, result.is_up, result.error)
+        cur.execute(
+            """INSERT INTO check_results
+        (endpoint_id, status_code, latency_ms, checked_at, is_up, error_message)
+        VALUES (%s, %s, %s, %s, %s, %s)""",
+            (
+                endpoint_id,
+                result.status_code,
+                result.latency_ms,
+                result.checked_at,
+                result.is_up,
+                result.error,
+            ),
         )
         conn.commit()
 
+
 def get_all_endpoints(conn: psycopg.Connection) -> list[models.Endpoint]:
     with conn.cursor(row_factory=class_row(models.Endpoint)) as cur:
-        cur.execute("""SELECT id, url, name, is_active, created_at, check_interval 
+        cur.execute("""SELECT id, url, name, is_active, created_at, check_interval
                        FROM endpoints ORDER BY id ASC""")
         all_endpoints = cur.fetchall()
         return all_endpoints
 
-def create_endpoint(conn: psycopg.Connection, url: str, name: str | None,
-                  is_active: bool, check_interval: int) -> models.Endpoint | None:
+
+def create_endpoint(
+    conn: psycopg.Connection,
+    url: str,
+    name: str | None,
+    is_active: bool,
+    check_interval: int,
+) -> models.Endpoint | None:
     with conn.cursor(row_factory=class_row(models.Endpoint)) as cur:
-        cur.execute("""INSERT INTO endpoints (url, name, is_active, check_interval) 
+        cur.execute(
+            """INSERT INTO endpoints (url, name, is_active, check_interval)
                        VALUES (%s, %s, %s, %s) ON CONFLICT (url) DO NOTHING
                        RETURNING id, url, name, is_active, created_at, check_interval""",
-                       (url, name, is_active, check_interval))
+            (url, name, is_active, check_interval),
+        )
         endpoint = cur.fetchone()
         if endpoint is None:
             return None
         conn.commit()
         return endpoint
 
+
 def delete_endpoint(conn: psycopg.Connection, endpoint_id: int) -> int:
     with conn.cursor() as cur:
-        cur.execute(
-            "DELETE FROM endpoints WHERE id = %s",
-            (endpoint_id,)
-        )
-        
+        cur.execute("DELETE FROM endpoints WHERE id = %s", (endpoint_id,))
+
         conn.commit()
         return cur.rowcount
 
-def update_endpoint(conn: psycopg.Connection,
+
+def update_endpoint(
+    conn: psycopg.Connection,
     endpoint_id: int,
     updates: dict[str, object],
 ) -> models.Endpoint | None:
     # Arma la lista: ["name" = %s, "is_active" = %s]
     assignments = [
         sql.SQL("{} = {}").format(sql.Identifier(col), sql.Placeholder())
-        for col in updates.keys()
+        for col in updates
     ]
 
     query = sql.SQL("""
@@ -141,15 +189,19 @@ def update_endpoint(conn: psycopg.Connection,
         conn.commit()
         return endpoint
 
+
 def endpoint_exists(conn: psycopg.Connection, endpoint_id: int) -> bool:
     with conn.cursor() as cur:
         cur.execute("SELECT 1 FROM endpoints WHERE id = %s", (endpoint_id,))
         return cur.fetchone() is not None
 
-def get_last_results(conn: psycopg.Connection, endpoint_id: int, limit:int
-                    ) -> list[models.CheckResultRecord]:
+
+def get_last_results(
+    conn: psycopg.Connection, endpoint_id: int, limit: int
+) -> list[models.CheckResultRecord]:
     with conn.cursor(row_factory=class_row(models.CheckResultRecord)) as cur:
-        cur.execute("""
+        cur.execute(
+            """
                     SELECT id AS check_id, endpoint_id, checked_at, is_up,
                            status_code, latency_ms, error_message
                     FROM check_results
@@ -157,13 +209,16 @@ def get_last_results(conn: psycopg.Connection, endpoint_id: int, limit:int
                     ORDER BY checked_at DESC
                     LIMIT %s
                     """,
-                    (endpoint_id, limit)
-                   )
+            (endpoint_id, limit),
+        )
         results_list = cur.fetchall()
 
         return results_list
 
-def get_endpoint_stats(conn: psycopg.Connection, endpoint_id: int) -> models.EndpointStats:
+
+def get_endpoint_stats(
+    conn: psycopg.Connection, endpoint_id: int
+) -> models.EndpointStats:
     with conn.cursor(row_factory=class_row(models.EndpointStats)) as cur:
         cur.execute(
             """
@@ -180,4 +235,6 @@ def get_endpoint_stats(conn: psycopg.Connection, endpoint_id: int) -> models.End
             (endpoint_id,),
         )
         stats = cur.fetchone()
+        if stats is None:
+            raise RuntimeError("Stats query returned no rows")
         return stats

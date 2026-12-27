@@ -1,11 +1,14 @@
-from pydantic import BaseModel, HttpUrl, Field, ConfigDict
-from datetime import datetime, timezone
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
+
 
 class EndpointCreate(BaseModel):
     url: HttpUrl
     name: str | None = Field(default=None, min_length=1, max_length=50)
     is_active: bool = Field(default=True)
     check_interval: int = Field(default=10, gt=0)
+
 
 class EndpointResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -16,10 +19,12 @@ class EndpointResponse(BaseModel):
     created_at: datetime
     check_interval: int
 
+
 class EndpointUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=50)
     is_active: bool | None = Field(default=None)
     check_interval: int | None = Field(default=None, gt=0)
+
 
 class CheckResultResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
