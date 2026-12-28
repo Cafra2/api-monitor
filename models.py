@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Literal
+
+AlertType = Literal["DOWN", "RECOVERY"]
 
 
 @dataclass(frozen=True)
@@ -20,6 +23,7 @@ class Endpoint:
     is_active: bool
     created_at: datetime
     check_interval: int
+    is_down: bool
     name: str | None = None
 
 
@@ -49,3 +53,20 @@ class ActiveEndpoint:
     check_interval: int
     is_down: bool
     consecutive_failures: int
+
+
+@dataclass(frozen=True)
+class AlertTransition:
+    new_is_down: bool
+    new_consecutive_failures: int
+    alert_type: AlertType | None = None
+    message: str | None = None
+
+
+@dataclass(frozen=True)
+class AlertRecord:
+    id: int
+    endpoint_id: int
+    alert_type: AlertType
+    message: str
+    triggered_at: datetime

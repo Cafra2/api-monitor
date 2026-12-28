@@ -5,6 +5,7 @@ import httpx
 
 import db
 import models
+import notifier
 
 
 def _build_error_result(url: str, host: str, error_msg: str) -> models.CheckResult:
@@ -14,9 +15,9 @@ def _build_error_result(url: str, host: str, error_msg: str) -> models.CheckResu
     return result
 
 
-def check_url(url: str) -> models.CheckResult:
+def check_url(client: httpx.Client, url: str) -> models.CheckResult:
     try:
-        result = httpx.get(url, follow_redirects=True, timeout=5.0)
+        result = client.get(url)
         result_dataclass = models.CheckResult(
             url=str(result.url),
             host=result.url.host,
@@ -63,15 +64,81 @@ def print_results(result: models.CheckResult) -> None:
     print("------------------------------------------------------------------------")
 
 
+FAILURE_THRESHOLD = 3
+
+
+def evaluate_alert(
+    endpoint: models.ActiveEndpoint,
+    result: models.CheckResult,
+    threshold: int = FAILURE_THRESHOLD,
+) -> models.AlertTransition:
+    if not result.is_up:
+        new_failures = endpoint.consecutive_failures + 1
+
+        if not endpoint.is_down and new_failures >= threshold:
+            reason = result.error or f"HTTP {result.status_code}"
+            return models.AlertTransition(
+                new_is_down=True,
+                new_consecutive_failures=new_failures,
+                alert_type="DOWN",
+                message=f"Endpoint down after {new_failures} consecutive failures ({reason})",
+            )
+
+        return models.AlertTransition(
+            new_is_down=endpoint.is_down,
+            new_consecutive_failures=new_failures,
+        )
+
+    # Si llegó acá, result.is_up == True
+    if endpoint.is_down:
+        return models.AlertTransition(
+            new_is_down=False,
+            new_consecutive_failures=0,
+            alert_type="RECOVERY",
+            message=f"""Endpoint recovered (HTTP {result.status_code},
+                                         {result.latency_ms}ms)""",
+        )
+
+    return models.AlertTransition(
+        new_is_down=False,
+        new_consecutive_failures=0,
+    )
+
+
 if __name__ == "__main__":
     try:
-        while True:
-            with db.get_connection() as conn:
-                urls = db.get_active_endpoints(conn)
-                for endpoint_id, url in urls:
-                    result = check_url(url)
-                    print_results(result)
-                    db.save_check_result(conn, endpoint_id, result)
-            time.sleep(10)
+        with httpx.Client(follow_redirects=True, timeout=5.0) as client:
+            while True:
+                with db.get_connection() as conn:
+                    urls = db.get_active_endpoints(conn)
+                    for endpoint in urls:
+                        result = check_url(client, endpoint.url)
+                        print_results(result)
+                        db.save_check_result(conn, endpoint.id, result)
+
+                        transition = evaluate_alert(endpoint, result)
+
+                        # 1. Evitá hacer un UPDATE inútil si ya estaba sano y sigue sano
+                        state_changed = (
+                            transition.new_is_down != endpoint.is_down
+                            or transition.new_consecutive_failures
+                            != endpoint.consecutive_failures
+                        )
+                        if state_changed:
+                            db.apply_alert_transition(conn, endpoint.id, transition)
+
+                        # 2. Notificá SIEMPRE después del commit a Postgres
+                        if (
+                            transition.alert_type is not None
+                            and transition.message is not None
+                        ):
+                            display_name = endpoint.name or endpoint.url
+                            notifier.send_alert(
+                                endpoint_name=display_name,
+                                url=endpoint.url,
+                                alert_type=transition.alert_type,
+                                message=transition.message,
+                            )
+                time.sleep(10)
     except KeyboardInterrupt:
         print("\nStopped by user.")

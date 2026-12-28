@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
+from models import AlertType
+
 
 class EndpointCreate(BaseModel):
     url: HttpUrl
@@ -16,6 +18,7 @@ class EndpointResponse(BaseModel):
     url: str
     name: str | None
     is_active: bool
+    is_down: bool
     created_at: datetime
     check_interval: int
 
@@ -43,3 +46,13 @@ class EndpointResultsResponse(BaseModel):
     uptime_percentage: float | None
     avg_latency_ms: float | None
     results: list[CheckResultResponse]
+
+
+class AlertResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    endpoint_id: int
+    alert_type: AlertType
+    message: str
+    triggered_at: datetime

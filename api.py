@@ -84,3 +84,17 @@ def app_get_endpoint_results(
                 schemas.CheckResultResponse.model_validate(r) for r in results_list
             ],
         )
+
+
+@app.get(
+    "/endpoints/{endpoint_id}/alerts",
+    response_model=list[schemas.AlertResponse],
+)
+def app_get_endpoint_alerts(
+    endpoint_id: int,
+    limit: int = Query(default=50, ge=1, le=500),
+) -> list[models.AlertRecord]:
+    with db.get_connection() as conn:
+        if not db.endpoint_exists(conn, endpoint_id):
+            raise HTTPException(status_code=404, detail="Endpoint not found")
+        return db.get_endpoint_alerts(conn, endpoint_id, limit)

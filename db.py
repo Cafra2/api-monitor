@@ -98,9 +98,16 @@ def get_connection() -> psycopg.Connection:
     return psycopg.connect(db_url)
 
 
-def get_active_endpoints(conn: psycopg.Connection) -> list[tuple[int, str]]:
-    with conn.cursor() as cur:
-        cur.execute("SELECT id, url FROM endpoints WHERE is_active = TRUE")
+def get_active_endpoints(conn: psycopg.Connection) -> list[models.ActiveEndpoint]:
+    with conn.cursor(row_factory=class_row(models.ActiveEndpoint)) as cur:
+        cur.execute("""SELECT id, url, name,
+                              check_interval,
+                              is_down,
+                              consecutive_failures
+                       FROM endpoints
+                       WHERE is_active = TRUE
+                       ORDER BY id ASC
+                       """)
         urls = cur.fetchall()
         return urls
 
@@ -127,7 +134,8 @@ def save_check_result(
 
 def get_all_endpoints(conn: psycopg.Connection) -> list[models.Endpoint]:
     with conn.cursor(row_factory=class_row(models.Endpoint)) as cur:
-        cur.execute("""SELECT id, url, name, is_active, created_at, check_interval
+        cur.execute("""SELECT id, url, name, is_active,
+                              created_at, check_interval, is_down
                        FROM endpoints ORDER BY id ASC""")
         all_endpoints = cur.fetchall()
         return all_endpoints
@@ -144,7 +152,8 @@ def create_endpoint(
         cur.execute(
             """INSERT INTO endpoints (url, name, is_active, check_interval)
                        VALUES (%s, %s, %s, %s) ON CONFLICT (url) DO NOTHING
-                       RETURNING id, url, name, is_active, created_at, check_interval""",
+                       RETURNING id, url, name, is_active,
+                                 created_at, check_interval, is_down""",
             (url, name, is_active, check_interval),
         )
         endpoint = cur.fetchone()
@@ -177,7 +186,7 @@ def update_endpoint(
         UPDATE endpoints
         SET {fields}
         WHERE id = %s
-        RETURNING id, url, name, is_active, created_at, check_interval
+        RETURNING id, url, name, is_active, created_at, check_interval, is_down
     """).format(fields=sql.SQL(", ").join(assignments))
 
     # Los valores en el mismo orden + el endpoint_id al final para el WHERE
@@ -238,3 +247,49 @@ def get_endpoint_stats(
         if stats is None:
             raise RuntimeError("Stats query returned no rows")
         return stats
+
+
+def apply_alert_transition(
+    conn: psycopg.Connection,
+    endpoint_id: int,
+    transition: models.AlertTransition,
+) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            UPDATE endpoints
+            SET is_down = %s, consecutive_failures = %s
+            WHERE id = %s
+            """,
+            (transition.new_is_down, transition.new_consecutive_failures, endpoint_id),
+        )
+
+        if transition.alert_type is not None and transition.message is not None:
+            cur.execute(
+                """
+                INSERT INTO alerts (endpoint_id, alert_type, message)
+                VALUES (%s, %s, %s)
+                """,
+                (endpoint_id, transition.alert_type, transition.message),
+            )
+
+    conn.commit()
+
+
+def get_endpoint_alerts(
+    conn: psycopg.Connection,
+    endpoint_id: int,
+    limit: int,
+) -> list[models.AlertRecord]:
+    with conn.cursor(row_factory=class_row(models.AlertRecord)) as cur:
+        cur.execute(
+            """
+            SELECT id, endpoint_id, alert_type, message, triggered_at
+            FROM alerts
+            WHERE endpoint_id = %s
+            ORDER BY triggered_at DESC
+            LIMIT %s
+            """,
+            (endpoint_id, limit),
+        )
+        return cur.fetchall()
