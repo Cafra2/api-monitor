@@ -31,7 +31,9 @@ def check_url(client: httpx.Client, url: str) -> models.CheckResult:
 
     except httpx.TimeoutException as exc:
         return _build_error_result(
-            url, exc.request.url.host, f"Timeout al conectar con {exc.request.url.host}"
+            url,
+            exc.request.url.host,
+            f"Timeout trying to connect to {exc.request.url.host}",
         )
 
     except httpx.ConnectError as exc:
@@ -39,7 +41,7 @@ def check_url(client: httpx.Client, url: str) -> models.CheckResult:
         return _build_error_result(
             url,
             exc.request.url.host,
-            f"Error de conexión con {exc.request.url.host}: {exc}",
+            f"Connection error with {exc.request.url.host}: {exc}",
         )
 
     except httpx.RequestError as exc:
@@ -47,7 +49,7 @@ def check_url(client: httpx.Client, url: str) -> models.CheckResult:
         return _build_error_result(
             url,
             exc.request.url.host,
-            f"Error inesperado de red en {exc.request.url.host}: {exc}",
+            f"Unexpected web error in {exc.request.url.host}: {exc}",
         )
 
 
@@ -95,8 +97,9 @@ def evaluate_alert(
             new_is_down=False,
             new_consecutive_failures=0,
             alert_type="RECOVERY",
-            message=f"""Endpoint recovered (HTTP {result.status_code},
-                                         {result.latency_ms}ms)""",
+            message=(
+                f"Endpoint recovered (HTTP {result.status_code}, {result.latency_ms}ms)"
+            ),
         )
 
     return models.AlertTransition(
