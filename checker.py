@@ -118,7 +118,6 @@ if __name__ == "__main__":
 
                         transition = evaluate_alert(endpoint, result)
 
-                        # 1. Evitá hacer un UPDATE inútil si ya estaba sano y sigue sano
                         state_changed = (
                             transition.new_is_down != endpoint.is_down
                             or transition.new_consecutive_failures
@@ -127,7 +126,6 @@ if __name__ == "__main__":
                         if state_changed:
                             db.apply_alert_transition(conn, endpoint.id, transition)
 
-                        # 2. Notificá SIEMPRE después del commit a Postgres
                         if (
                             transition.alert_type is not None
                             and transition.message is not None
