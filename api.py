@@ -1,3 +1,5 @@
+from typing import Annotated
+
 from fastapi import FastAPI, HTTPException, Query
 
 import db
@@ -66,8 +68,7 @@ def app_update_endpoint(
 
 @app.get("/endpoints/{endpoint_id}/results")
 def app_get_endpoint_results(
-    endpoint_id: int,
-    limit: int = Query(default=50, ge=1, le=500),
+    endpoint_id: int, limit: Annotated[int, Query(ge=1, le=500)] = 50
 ) -> schemas.EndpointResultsResponse:
     with db.get_connection() as conn:
         if not db.endpoint_exists(conn, endpoint_id):
@@ -92,7 +93,7 @@ def app_get_endpoint_results(
 )
 def app_get_endpoint_alerts(
     endpoint_id: int,
-    limit: int = Query(default=50, ge=1, le=500),
+    limit: Annotated[int, Query(ge=1, le=500)] = 50,
 ) -> list[models.AlertRecord]:
     with db.get_connection() as conn:
         if not db.endpoint_exists(conn, endpoint_id):

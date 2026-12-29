@@ -135,7 +135,7 @@ def make_mock_client(
     ],
 )
 def test_check_url_http_statuses(status_code: int, expected_is_up: bool) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(status_code=status_code, stream=httpx.ByteStream(b""))
 
     with make_mock_client(handler) as client:

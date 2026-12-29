@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
@@ -13,7 +14,7 @@ class EndpointCreate(BaseModel):
 
 
 class EndpointResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
     id: int
     url: str
     name: str | None
@@ -30,7 +31,7 @@ class EndpointUpdate(BaseModel):
 
 
 class CheckResultResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
     check_id: int
     checked_at: datetime
@@ -49,7 +50,7 @@ class EndpointResultsResponse(BaseModel):
 
 
 class AlertResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(from_attributes=True)
 
     id: int
     endpoint_id: int
